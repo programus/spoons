@@ -28,6 +28,15 @@ return {
   -- Note: this changes the *global* AX default, so it affects other spoons too.
   axTimeout = 0.5,
 
+  -- Optional. Default nil (off). Append one JSON line per AI answer to this
+  -- file, for later analysis of what you ask for and how each model does.
+  -- Each line holds: ts, action, params (user-entered values), input (the
+  -- selection/clipboard, or the follow-up text), output, model, provider,
+  -- conversation + turn (follow-ups share the id), durationMs, and
+  -- incomplete=true when the answer looked truncated.
+  -- Note: this keeps every text you send — keep it out of synced/git folders.
+  -- historyFile = "~/.local/share/agentmenu/history.jsonl",
+
   -- ────────────────────────────────────────────────────────────────────────
   -- 1. Providers
   --    Each provider entry requires:

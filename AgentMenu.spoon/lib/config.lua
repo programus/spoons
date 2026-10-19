@@ -212,6 +212,19 @@ function M.loadConfig(raw)
     err("axTimeout must be a non-negative number (seconds; 0 = leave system default)")
   end
 
+  -- ── historyFile (optional) ───────────────────────────────────────────────
+  -- Path of a JSON Lines file that receives one line per AI answer (action,
+  -- input, answer, model, timestamp).  Off unless set: it keeps every piece of
+  -- selected text, which is nothing to start collecting behind anyone's back.
+  local historyFile = raw.historyFile
+  if historyFile == false then historyFile = nil end
+  if historyFile ~= nil then
+    if type(historyFile) ~= "string" or historyFile == "" then
+      err("historyFile must be a file path string (or false/nil to disable)")
+    end
+    historyFile = historyFile:gsub("^~", os.getenv("HOME") or "~")
+  end
+
   -- ── Return normalised config ─────────────────────────────────────────────
   return {
     providers       = raw.providers,
@@ -222,7 +235,8 @@ function M.loadConfig(raw)
     lang            = lang,
     preloadWebview  = preloadWebview,
     axTimeout       = axTimeout,
-    toolbar         = quickMenu,  -- internal field; populated from "quick-menu" or legacy "toolbar"
+    historyFile     = historyFile,
+    toolbar        = quickMenu,  -- internal field; populated from "quick-menu" or legacy "toolbar"
     hotkey          = hotkey,
     -- Lookup tables for quick access
     _providerByName = providerByName,

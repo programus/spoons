@@ -50,6 +50,7 @@ spoon.AgentMenu:configure(cfg):start()
 | `lang` | UI 言語 — `"en"`（デフォルト）・`"zh"`・`"ja"` など；[ローカライズ](#ローカライズ) を参照 |
 | `preloadWebview` | 省略可能、デフォルト `true`。結果ウィンドウを初回使用時ではなく `start()` の約 2 秒後に生成します。呼び出しごとの WebView コールドスタートがなくなる代わりに、常時約 40 MB を消費します |
 | `axTimeout` | 省略可能、デフォルト `0.5`（秒）。選択テキスト取得時の Accessibility メッセージのタイムアウト。システム既定は 6 秒で、応答しないアプリではその間 Hammerspoon が停止します。`0` にするとシステム既定値を変更しません。注意：これは**グローバル**の AX 既定値を変更するため、他の Spoon にも影響します |
+| `historyFile` | 省略可能、デフォルトは無効。AI の回答ごとに 1 行追記する [JSON Lines](https://jsonlines.org) ファイルのパス —— `ts`、`action`、`params`、`input`、`output`、`model`、`provider`、`conversation`/`turn`（追加質問は同じ id を共有）、`durationMs`、`incomplete`。送信したテキストをすべて保存するため、同期フォルダや git 管理下には置かないでください |
 | `providers` | AI プロバイダーリスト — 名前・ベース URL・API キー |
 | `models` | モデルリスト — 名前・プロバイダー・省略可能な id |
 | `modelSetProfiles` | プライマリモデルとフォールバックチェーンを持つ名前付きプロファイル |

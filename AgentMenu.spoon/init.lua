@@ -64,6 +64,8 @@ local paramChooser
 local resultUI
 ---@type any
 local templates
+---@type any
+local history
 
 local function loadLibs()
   configLib    = req("config")
@@ -75,6 +77,7 @@ local function loadLibs()
   paramChooser = req("param_chooser")
   resultUI     = req("result_ui")
   templates    = req("templates")
+  history      = req("history")
 end
 
 -- ── Core action runner ─────────────────────────────────────────────────────
@@ -129,6 +132,12 @@ local function runAction(actionName, selectedText, replaceTarget)
     -- Conversation history accumulates across follow-ups
     local messages = { { role = "user", content = prompt } }
 
+    -- History-file bookkeeping: follow-ups share the conversation id, and each
+    -- answer is recorded against the text the user supplied for that turn.
+    local conversationId = hs.host.uuid()
+    local turn           = 1
+    local turnInput      = inputText
+
     -- 5. Claim the result window for this request.  Every later call carries
     --    the token, so a superseded or cancelled request can never paint into
     --    the window that now belongs to a newer one.
@@ -152,6 +161,7 @@ local function runAction(actionName, selectedText, replaceTarget)
       log.d("runAction: calling AI (stream), profile='" .. tostring(act.modelSetProfile) .. "'")
       local flag = { false }
       activeFlag = flag
+      local startedAt = hs.timer.secondsSinceEpoch()
       activeCancel = ai.callStream(cfg, act.modelSetProfile, messages,
         function(chunkText)
           if not flag[1] then
@@ -172,6 +182,18 @@ local function runAction(actionName, selectedText, replaceTarget)
           log.d("runAction: AI success, result " .. tostring(result and #result .. " chars" or "nil"))
           -- Append assistant turn to conversation history
           messages[#messages + 1] = { role = "assistant", content = result }
+          history.record({
+            action       = act.name,
+            params       = next(userValues or {}) and userValues or nil,
+            input        = turnInput,
+            output       = result,
+            model        = modelName,
+            provider     = providerName,
+            conversation = conversationId,
+            turn         = turn,
+            durationMs   = math.floor((hs.timer.secondsSinceEpoch() - startedAt) * 1000 + 0.5),
+            incomplete   = (warning and warning.kind == "incomplete") or nil,
+          })
           resultUI.show(
             token,
             result,
@@ -194,6 +216,8 @@ local function runAction(actionName, selectedText, replaceTarget)
       if not userText or userText == "" then return end
       log.d("runAction: follow-up: " .. userText)
       messages[#messages + 1] = { role = "user", content = userText }
+      turn      = turn + 1
+      turnInput = userText
       -- The JS side already added the loading row when Send was clicked.
       resultUI.startFollowupLoading(token, onCancel, false)
       callAI()
@@ -228,6 +252,7 @@ function obj:configure(rawConfig)
   loadLibs()
   cfg = configLib.loadConfig(rawConfig)
   templates.setLang(cfg.lang)
+  history.setPath(cfg.historyFile)
   resultUI.setTemplates(templates)
   resultUI.setSelection(selection)
   paramDialog.setTemplates(templates)

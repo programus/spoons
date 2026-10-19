@@ -50,6 +50,7 @@ spoon.AgentMenu:configure(cfg):start()
 | `lang` | 界面语言 — `"en"`（默认）、`"zh"` 或 `"ja"`；详见[本地化](#本地化) |
 | `preloadWebview` | 可选，默认 `true`。在 `start()` 后约 2 秒预先创建结果窗口，而不是首次使用时才建 —— 每次调用都省掉一次 WebView 冷启动，代价是常驻约 40 MB |
 | `axTimeout` | 可选，默认 `0.5`（秒）。读取选中文字时的 Accessibility 消息超时。系统默认是 6 秒，遇到无响应的应用会卡住 Hammerspoon 那么久。设为 `0` 则不改动系统默认值。注意：该设置修改的是**全局** AX 默认值，会影响其他 Spoon |
+| `historyFile` | 可选，默认关闭。一个 [JSON Lines](https://jsonlines.org) 文件路径，每次 AI 回答追加一行 —— `ts`、`action`、`params`、`input`、`output`、`model`、`provider`、`conversation`/`turn`（追问共用同一 id）、`durationMs`、`incomplete`。它会保存你发出的所有文字，请勿放在同步盘或 git 目录里 |
 | `providers` | AI 提供商列表 — 名称、基础 URL、API Key |
 | `models` | 模型列表 — 名称、提供商、可选 id |
 | `modelSetProfiles` | 命名配置组合，含主模型和备用链 |
