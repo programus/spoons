@@ -43,6 +43,7 @@ function M.loadConfig(raw)
   -- Each model has:
   --   name     — the model identifier sent to the API (e.g. "gpt-4o")
   --   provider — which provider to call
+  --   reasoningEffort — optional provider/model-specific reasoning_effort value
   --   id       — (optional) unique reference used in modelSetProfiles/actions;
   --              defaults to `name` when omitted.  Use `id` to distinguish two
   --              models with the same API name from different providers.
@@ -52,6 +53,10 @@ function M.loadConfig(raw)
   for i, m in ipairs(raw.models) do
     assertField(m, "name",     string.format("models[%d]", i))
     assertField(m, "provider", string.format("models[%d]", i))
+    if m.reasoningEffort ~= nil
+      and (type(m.reasoningEffort) ~= "string" or m.reasoningEffort == "") then
+      err(string.format("models[%d].reasoningEffort must be a non-empty string", i))
+    end
     -- Default id to name when not provided
     m.id = m.id or m.name
     if not providerByName[m.provider] then

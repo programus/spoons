@@ -40,6 +40,7 @@ local function attemptModel(cfg, modelId, messages, onSuccess, onFail)
   local body = hs.json.encode({
     model    = model.name,  -- send the API model name, not the id
     messages = messages,
+    reasoning_effort = model.reasoningEffort,
     stream   = false,
   })
 
@@ -127,6 +128,7 @@ local function attemptModelStream(cfg, modelId, messages, onChunk, onSuccess, on
   local body     = hs.json.encode({
     model    = model.name,
     messages = messages,
+    reasoning_effort = model.reasoningEffort,
     stream   = true,
   })
 

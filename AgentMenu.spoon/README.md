@@ -52,7 +52,7 @@ The config table has these top-level keys:
 | `axTimeout` | Optional, default `0.5` (seconds). Accessibility messaging timeout for reading the selection; the system default of 6 s means an unresponsive app can stall Hammerspoon for that long. `0` leaves the system default alone. Note: this changes the *global* AX default, affecting other spoons |
 | `historyFile` | Optional, off by default. Path of a [JSON Lines](https://jsonlines.org) file that gets one line per AI answer — `ts`, `action`, `params`, `input`, `output`, `model`, `provider`, `conversation`/`turn` (follow-ups share the id), `durationMs`, `incomplete`. Keeps every text you send, so keep it out of synced or git folders |
 | `providers` | AI provider list — name, base URL, API key |
-| `models` | Model list — name, provider, optional id |
+| `models` | Model list — name, provider, optional id and `reasoningEffort`. The latter is forwarded as `reasoning_effort` only when configured; `"none"` disables thinking on supported Ollama models. Accepted values depend on the provider and model |
 | `modelSetProfiles` | Named profiles with a primary model and fallback chain |
 | `replaceFallback` | Global fallback when replace mode is unavailable (`"dialog"` or `"clipboard"`) |
 | `actions` | Your custom AI actions (see below) |

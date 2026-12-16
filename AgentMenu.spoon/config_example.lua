@@ -68,6 +68,9 @@ return {
   -- 2. Models
   --    name     — model identifier sent to the API (e.g. "gpt-4o")
   --    provider — references a provider name above
+  --    reasoningEffort — optional reasoning_effort API value; omitted by default.
+  --                      Use "none" to disable thinking on supported Ollama models.
+  --                      Accepted values depend on the provider and model.
   --    id       — (optional) unique key used in modelSetProfiles and actions;
   --               defaults to `name` when omitted.
   --               Use `id` to distinguish two models with the same API name
@@ -79,6 +82,7 @@ return {
     { id = "gpt-35-turbo",  name = "gpt-3.5-turbo", provider = "OpenAI" },
     -- Example: same model name from different providers — use id to distinguish
     -- { id = "ollama-llama3",  name = "llama3",        provider = "Ollama"   },
+    -- { id = "ollama-local", name = "gemma4:12b-it-q4_K_M", provider = "Ollama", reasoningEffort = "none" },
     -- { id = "ds-chat",        name = "deepseek-chat", provider = "DeepSeek" },
   },
 
