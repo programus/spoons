@@ -51,13 +51,15 @@ spoon.AgentMenu:configure(cfg):start()
 | `preloadWebview` | 省略可能、デフォルト `true`。結果ウィンドウを初回使用時ではなく `start()` の約 2 秒後に生成します。呼び出しごとの WebView コールドスタートがなくなる代わりに、常時約 40 MB を消費します |
 | `axTimeout` | 省略可能、デフォルト `0.5`（秒）。選択テキスト取得時の Accessibility メッセージのタイムアウト。システム既定は 6 秒で、応答しないアプリではその間 Hammerspoon が停止します。`0` にするとシステム既定値を変更しません。注意：これは**グローバル**の AX 既定値を変更するため、他の Spoon にも影響します |
 | `historyFile` | 省略可能、デフォルトは無効。AI の回答ごとに 1 行追記する [JSON Lines](https://jsonlines.org) ファイルのパス —— `ts`、`action`、`params`、`input`、`output`、`model`、`provider`、`conversation`/`turn`（追加質問は同じ id を共有）、`durationMs`、`incomplete`。送信したテキストをすべて保存するため、同期フォルダや git 管理下には置かないでください |
-| `providers` | AI プロバイダーリスト — 名前・ベース URL・API キー |
+| `providers` | AI プロバイダーリスト — 名前・ベース URL・`apiKey` と `apiKeyEnv`（環境変数名）の一方または両方 |
 | `models` | モデルリスト — 名前・プロバイダー・省略可能な id と `reasoningEffort`。設定時のみ `reasoning_effort` として送信します。対応する Ollama モデルでは `"none"` で思考を無効化できます。有効な値はプロバイダーとモデルによって異なります |
 | `modelSetProfiles` | プライマリモデルとフォールバックチェーンを持つ名前付きプロファイル |
 | `replaceFallback` | replace モードが使用できない場合のグローバルフォールバック（`"dialog"` または `"clipboard"`） |
 | `actions` | カスタム AI アクション（下記参照） |
 | `quick-menu` | フローティング選択メニューに表示するアクション |
 | `hotkey` | グローバルホットキーとランチャーに表示するアクション |
+
+空でない `apiKey` が優先されます。`apiKey` が未設定または空の場合、AgentMenu は `apiKeyEnv` が指定する Hammerspoon プロセスの環境変数を読み取ります。その変数も未設定または空の場合、プロバイダーをスキップし、設定済みのフォールバックを順に試します。Hammerspoon の起動後に変数を設定した場合は、値が引き継がれるよう、アプリを終了して開き直してください。
 
 ### アクションの定義
 

@@ -10,17 +10,33 @@ local M = {}
 --- Build the model chain (primary first, then fallbacks) for a profile.
 --@param cfg     table   Normalised config (from config.lua)
 --@param profile string  Profile name (or nil → first profile)
---@return table  Ordered list of model name strings
+--@return table, string|nil  Ordered model ids and the first unavailable provider error
 local function buildChain(cfg, profile)
   local prof = cfg._profileByName[profile]
   if not prof then
     error("[AgentMenu] ai: unknown profile: " .. tostring(profile))
   end
-  local chain = { prof.primaryModel }
+  local configured = { prof.primaryModel }
   for _, fb in ipairs(prof.fallbacks) do
-    chain[#chain + 1] = fb
+    configured[#configured + 1] = fb
   end
-  return chain
+  local chain, skipped = {}, {}
+  local skippedError
+  for _, modelId in ipairs(configured) do
+    local provider = cfg._providerByName[cfg._modelById[modelId].provider]
+    if provider.apiKeyEnv and not provider.apiKey then
+      if not skipped[provider.name] then
+        local message = string.format("provider '%s': environment variable %s is unset or empty",
+          provider.name, provider.apiKeyEnv)
+        skipped[provider.name] = true
+        skippedError = skippedError or message
+        log.w(message)
+      end
+    else
+      chain[#chain + 1] = modelId
+    end
+  end
+  return chain, skippedError
 end
 
 --- Attempt one model call; on any error invoke onFail.
@@ -401,12 +417,12 @@ function M.call(cfg, profile, messages, callback)
     profile = cfg.modelSetProfiles[1].name
   end
 
-  local chain = buildChain(cfg, profile)
+  local chain, skippedError = buildChain(cfg, profile)
   local index = 1
 
   local function tryNext(lastErr)
     if index > #chain then
-      callback(lastErr or "all models failed", nil)
+      callback(lastErr or skippedError or "all models failed", nil)
       return
     end
     local modelId = chain[index]
@@ -444,14 +460,14 @@ function M.callStream(cfg, profile, messages, onChunk, callback)
     profile = cfg.modelSetProfiles[1].name
   end
 
-  local chain = buildChain(cfg, profile)
+  local chain, skippedError = buildChain(cfg, profile)
   local index = 1
   ---@type function|nil
   local currentCancel = nil
 
   local function tryNext(lastErr)
     if index > #chain then
-      callback(lastErr or "all models failed", nil)
+      callback(lastErr or skippedError or "all models failed", nil)
       return
     end
     local modelId = chain[index]

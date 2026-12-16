@@ -42,13 +42,15 @@ return {
   --    Each provider entry requires:
   --      name    — any unique string; referenced by models below
   --      baseUrl — base URL of an OpenAI-compatible API (before /chat/completions)
-  --      apiKey  — API key for this provider
+  --      apiKey    — literal API key; a non-blank value takes precedence
+  --      apiKeyEnv — environment variable to read if apiKey is missing or blank
+  --    If neither source yields a key, an environment-backed provider is skipped.
   -- ────────────────────────────────────────────────────────────────────────
   providers = {
     {
       name    = "OpenAI",
       baseUrl = "https://api.openai.com/v1",
-      apiKey  = "sk-your-openai-key-here",
+      apiKeyEnv = "OPENAI_API_KEY",
     },
     -- Example: local Ollama
     -- {

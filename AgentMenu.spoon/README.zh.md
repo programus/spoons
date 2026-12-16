@@ -51,13 +51,15 @@ spoon.AgentMenu:configure(cfg):start()
 | `preloadWebview` | 可选，默认 `true`。在 `start()` 后约 2 秒预先创建结果窗口，而不是首次使用时才建 —— 每次调用都省掉一次 WebView 冷启动，代价是常驻约 40 MB |
 | `axTimeout` | 可选，默认 `0.5`（秒）。读取选中文字时的 Accessibility 消息超时。系统默认是 6 秒，遇到无响应的应用会卡住 Hammerspoon 那么久。设为 `0` 则不改动系统默认值。注意：该设置修改的是**全局** AX 默认值，会影响其他 Spoon |
 | `historyFile` | 可选，默认关闭。一个 [JSON Lines](https://jsonlines.org) 文件路径，每次 AI 回答追加一行 —— `ts`、`action`、`params`、`input`、`output`、`model`、`provider`、`conversation`/`turn`（追问共用同一 id）、`durationMs`、`incomplete`。它会保存你发出的所有文字，请勿放在同步盘或 git 目录里 |
-| `providers` | AI 提供商列表 — 名称、基础 URL、API Key |
+| `providers` | AI 提供商列表 — 名称、基础 URL，可设置 `apiKey`、`apiKeyEnv`（环境变量名）或两者 |
 | `models` | 模型列表 — 名称、提供商、可选 id 与 `reasoningEffort`。仅配置时才发送 `reasoning_effort`；支持关闭思考的 Ollama 模型可设为 `"none"`。可用值取决于提供商和模型 |
 | `modelSetProfiles` | 命名配置组合，含主模型和备用链 |
 | `replaceFallback` | replace 模式不可用时的全局回退（`"dialog"` 或 `"clipboard"`） |
 | `actions` | 你自定义的 AI 操作（见下方） |
 | `quick-menu` | 哪些操作出现在悬浮选中菜单中 |
 | `hotkey` | 全局热键及在选择器中显示的操作 |
+
+非空的 `apiKey` 优先。`apiKey` 未设置或为空时，AgentMenu 读取 `apiKeyEnv` 指定的 Hammerspoon 进程环境变量。变量也未设置或为空时，AgentMenu 跳过该提供商，继续尝试已配置的备用模型。如果在 Hammerspoon 启动后才设置变量，请退出并重新打开 Hammerspoon，让它继承变量值。
 
 ### 定义一个操作（Action）
 

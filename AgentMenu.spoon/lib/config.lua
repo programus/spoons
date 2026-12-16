@@ -31,12 +31,33 @@ function M.loadConfig(raw)
   if #raw.providers == 0 then err("'providers' must not be empty") end
   local providerByName = {}
   for i, p in ipairs(raw.providers) do
-    assertField(p, "name",    string.format("providers[%d]", i))
-    assertField(p, "baseUrl", string.format("providers[%d]", i))
-    assertField(p, "apiKey",  string.format("providers[%d]", i))
+    local label = string.format("providers[%d]", i)
+    assertField(p, "name",    label)
+    assertField(p, "baseUrl", label)
     -- Normalise: strip trailing slash from baseUrl
     p.baseUrl = p.baseUrl:gsub("/+$", "")
-    providerByName[p.name] = p
+    if p.apiKeyEnv == nil then
+      assertField(p, "apiKey", label)
+      providerByName[p.name] = p
+    else
+      if type(p.apiKeyEnv) ~= "string" or not p.apiKeyEnv:match("^[A-Za-z_][A-Za-z0-9_]*$") then
+        err(label .. ".apiKeyEnv must be an environment variable name")
+      end
+      local apiKey = p.apiKey
+      if apiKey ~= nil and type(apiKey) ~= "string" then
+        err(label .. ".apiKey must be a string")
+      end
+      if not apiKey or not apiKey:find("%S") then
+        apiKey = os.getenv(p.apiKeyEnv)
+        if apiKey and not apiKey:find("%S") then apiKey = nil end
+      end
+      providerByName[p.name] = {
+        name = p.name,
+        baseUrl = p.baseUrl,
+        apiKey = apiKey,
+        apiKeyEnv = p.apiKeyEnv,
+      }
+    end
   end
 
   -- ── models ───────────────────────────────────────────────────────────────
