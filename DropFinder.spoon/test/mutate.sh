@@ -166,7 +166,7 @@ run_mut "the retry does not wake Finder first" panel.lua \
 run_mut "the untargeted windows are left behind" panel.lua \
   's/      finder\.closeTabs\(strays\)\n//'
 run_mut "the retry can retry forever" panel.lua \
-  's/      ensurePanes\(cb, true\)/      ensurePanes(cb)/'
+  's/      ensurePanes\(cb, true, restoreTries, observations, serial\)/      ensurePanes(cb, false, restoreTries, observations, serial)/'
 
 # ── Phase 3e: an empty AppleScript snapshot is a claim, not a fact ───────────
 run_mut "an empty snapshot is taken at face value" panel.lua \
@@ -210,7 +210,7 @@ run_mut "restoreAll only gets its own minimize out of the Dock" panel.lua \
 run_mut "restoreAll wakes a pane and leaves it where minimize left it" panel.lua \
   's/  if woke then\n    -- Restoring.*?\n    -- park corner.*?\n    hs\.timer\.doAfter\(0\.3, function\(\)\n      M\.reconcile\(\)\n      layout\(\)\n    end\)\n    return\n  end/  if woke then return end/s'
 run_mut "the hotkey decides from the last reconcile's answer" panel.lua \
-  's/  M\.reconcile\(\)\n  local s = M\.state\(\)/  local s = M.state()/s'
+  's/(function M\.toggle\(\).*?)  M\.reconcile\(\)\n/$1/s'
 
 # ── Phase 3j: another Space hands over no window at all (from the screen) ─────
 run_mut "the Space move gives up without a window object" panel.lua \
@@ -297,15 +297,77 @@ run_mut "a pane that died with Finder is never looked for among the restored win
 run_mut "the look for a restored pane does not survive a reload" panel.lua \
   's/      awaitRestore = pane\.awaitRestore or nil,\n//'
 run_mut "a restored pane is looked for on every rebuild" panel.lua \
-  's/  pane\.awaitRestore = nil\n\n  local want/\n  local want/'
+  's/  pane\.awaitRestore = nil\n  pane\.tabIds, pane\.pathList = found\.ids, found\.paths/  pane.tabIds, pane.pathList = found.ids, found.paths/'
 run_mut "a restored window only has to share some of the pane's folders" panel.lua \
-  's/    if #paths ~= #want then return false end\n//'
+  's/    if #paths ~= #want then return false end\n//; s/local matches, usedNames = #titles == #want, \{\}/local matches, usedNames = true, {}/'
 run_mut "a one-tab restored window is not checked against the pane's place" panel.lua \
-  's/if sameBag\(g\.paths\) and \(#want > 1 or isPaneFrameOf\(side, g\.frame\)\) then/if sameBag(g.paths) then/'
+  's/if sameBag\(g\.paths\) and \(#want > 1 or isPaneFrameOf\(side, g\.frame\)\) then/if sameBag(g.paths) then/; s/if matches and \(#want > 1 or isPaneFrameOf\(side, window:frame\(\)\)\) then/if matches then/'
 run_mut "two candidate restored windows are guessed at" panel.lua \
   's/  if several then\n    log\.i\(string\.format\("more than one restored/  if false then\n    log.i(string.format("more than one restored/s'
-run_mut "a restored tab cascaded off its siblings is split from its window" panel.lua \
+run_mut "a single-tab restored pane loses its frame tolerance" panel.lua \
   's/local RESTORE_TOL = 16/local RESTORE_TOL = 0/'
+run_mut "restored tab identities are never scanned" panel.lua \
+  's/if candidates == 1 and scanWindow then return false, true, scanWindow end/if false then return false, true, scanWindow end/'
+run_mut "cached restored identities ignore newer snapshot paths" panel.lua \
+  's/if not tabs\[id\] or tabs\[id\]\.path ~= group\.paths\[index\] or/if false or/'
+run_mut "incomplete restored snapshots consume the recovery opportunity" panel.lua \
+  's/if uncertain or possible or not finalAttempt then return false, true end/if false then return false, true end/'
+run_mut "startup recovery skips its bounded retries" panel.lua \
+  's/    if restoreTries < 3 then/    if false then/'
+run_mut "the first missing startup snapshot immediately rebuilds panes" panel.lua \
+  's/adoptRestored\(side, restoreTries >= 3, observations\)/adoptRestored(side, true, observations)/'
+run_mut "an unresolved restored side loses its layout slot" panel.lua \
+  's/if panes\[side\]\.awaitRestore then live\[side\] = true end/if false then live[side] = true end/'
+run_mut "tab identity scans reuse the original id for background tabs" finder.lua \
+  's/local id = handle:id\(\)/local id = originalId/'
+run_mut "tab identity scans never restore the selected tab" finder.lua \
+  's/      buttons\[selected\]:performAction\("AXPress"\)\n//'
+run_mut "tab identity scans trust no-op presses and repeated ids" finder.lua \
+  's/#observed == #titles and active == index/#observed == #titles/; s/id and not used\[id\]/id/'
+run_mut "tab identity scans ignore a changing tab bar" finder.lua \
+  's/assert\(observed\[position\] == title, "tab bar changed during verification"\)//'
+run_mut "tab identity scans accept a missing full path" finder.lua \
+  's/assert\(path and path ~= "", "selected tab path is unavailable"\)//'
+run_mut "tab identity scans ignore cancellation" finder.lua \
+  's/if cancelled and cancelled\(\) then return finish\("tab verification cancelled"\) end//g'
+run_mut "tab identity scans press tabs while locked" finder.lua \
+  's/not hs\.caffeinate\.sessionProperties\(\)\.CGSSessionScreenIsLocked/true/'
+run_mut "tab identity scans keep using a restarted Finder" finder.lua \
+  's/current:pid\(\) == pid/true/'
+run_mut "restored tab scans overlap on repeated hotkeys" panel.lua \
+  's/  if restoreScanInFlight then return end\n//g'
+run_mut "multiple restored candidates are probed instead of left alone" panel.lua \
+  's/if candidates == 1 and scanWindow then/if candidates > 0 and scanWindow then/'
+run_mut "a focused sibling prevents retrying unresolved restoration" panel.lua \
+  's/    if panes\[side\]\.awaitRestore then\n/    if false then\n/'
+run_mut "restored-window retries forget failed scans" panel.lua \
+  's/ensurePanes\(cb, retried, restoreTries \+ 1, observations, serial\)/ensurePanes(cb, retried, restoreTries + 1, nil, serial)/'
+run_mut "a changed active id bypasses the per-side scan limit" panel.lua \
+  's/scanWindow and not observations\.scanned\[side\]/scanWindow/'
+run_mut "a second hotkey ignores an active scan instead of cancelling it" panel.lua \
+  's/if restoreScanInFlight then return M\.hide\(\) end/if restoreScanInFlight then return end/'
+run_mut "unresolved recovery cannot be hidden" panel.lua \
+  's/if recoveryShown and not finder\.isHidden\(\) then return M\.hide\(\) end/if false then return M.hide() end/'
+run_mut "cancelled show callbacks are not invalidated" panel.lua \
+  's/  recoverySerial = recoverySerial \+ 1\n  recoveryShown = false\n  if restoreScanInFlight/  recoveryShown = false\n  if restoreScanInFlight/'
+run_mut "tab scans give up on a transient AX read" finder.lua \
+  's/if \(attempt or 0\) < 2 and ready\(\) then/if false then/'
+run_mut "tab scans never renew cached buttons" finder.lua \
+  's/    buttons = readButtons\(handle\)\n//'
+run_mut "tab scans cannot use the candidate top-level window" finder.lua \
+  's/ or\n      buttons\[index\]:attributeValue\("AXTopLevelUIElement"\)//'
+run_mut "navigation no longer triggers persistence" watchers.lua \
+  's/  paneFilter:subscribe\(hs.window.filter.windowTitleChanged, queuePersistence\)//' watchers_spec
+run_mut "navigation saves are not debounced" watchers.lua \
+  's/  if persistTimer then persistTimer:stop\(\) end\n//' watchers_spec
+run_mut "same-title navigation loses its checkpoint" watchers.lua \
+  's/checkpointTimer = hs.timer.doEvery\(30, persistIfReady\)/checkpointTimer = hs.timer.doEvery(30, function() end)/' watchers_spec
+run_mut "locked sessions still checkpoint pane state" watchers.lua \
+  's/  if not session or session.CGSSessionScreenIsLocked then return end\n//' watchers_spec
+run_mut "stop leaves a pending navigation save alive" watchers.lua \
+  's/  if persistTimer then persistTimer:stop\(\); persistTimer = nil end\n//' watchers_spec
+run_mut "stop leaves checkpointing alive" watchers.lua \
+  's/  if checkpointTimer then checkpointTimer:stop\(\); checkpointTimer = nil end\n//' watchers_spec
 run_mut "a finished tab restore is not announced" panel.lua \
   's/    hs\.alert\.show\(msg\)\n//'
 run_mut "the restore count is never reset" panel.lua \

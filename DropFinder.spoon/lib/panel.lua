@@ -55,6 +55,10 @@ local restoresOff = false     -- set by restoreAll(): stop() means stop, includi
                               -- to start.  Cleared by the next show().
 ---@type integer
 local restoring = 0           -- sides whose tab restore is still in flight
+local restoreScanInFlight = false
+local recoverySerial = 0     -- invalidates callbacks from a cancelled show
+local recoveryShown = false  -- a recovery attempt can be hidden even if unowned
+local hideAfterScan = false  -- restore the selected tab before hiding Finder
 ---@type integer
 local restoredTabs = 0        -- tabs those restores have made so far
 ---@type function
@@ -219,6 +223,7 @@ end
 ---@param pane table
 ---@param side string
 local function forgetPaneIds(pane, side)
+  recoveryShown = false
   -- A pane that was alive when its Finder died is about to be put back by macOS
   -- itself, which reopens every window at its old frame with its old tabs.  The
   -- next rebuild has to look for that window before making another one; without
@@ -908,6 +913,9 @@ local function layout(screen)
   screen = screen or geometry.pickScreen(cfg.screenPolicy)
   local live = M.liveSides()
   if not (live.left or live.right) then return end
+  for _, side in ipairs(SIDES) do
+    if panes[side].awaitRestore then live[side] = true end
+  end
 
   local key = minHeightKey()
   M.suppress(0.5)
@@ -1104,45 +1112,33 @@ end
 -- Finder reopens its windows on relaunch with the same tabs at the same frames,
 -- but under new ids, so neither the persisted ids nor the minted list can name
 -- them.  What does is the recipe: a pane that died holding these exact folders is
--- a window that has come back holding these exact folders, all of its tabs
--- reporting one frame.  The test is deliberately all or nothing -- every folder,
+-- a window that has come back holding these exact folders in its real tab bar.
+-- The test is deliberately all or nothing -- every folder,
 -- no extra one, one window -- so a window the user opened can only be taken if
 -- it is indistinguishable from the pane, and a single-tab recipe, which is far
 -- too easy to match by accident, also has to stand where the pane stood.
 -- Only looked for once per relaunch: after that, a window with the right
 -- folders is the user's own, and requirement 4 applies to it.
 ---@return boolean  true when the side is live again
-local function adoptRestored(side)
+local function adoptRestored(side, finalAttempt, observations)
   local pane = panes[side]
   if not pane.awaitRestore then return false end
-  pane.awaitRestore = nil
 
   local want = {}
   for _, p in ipairs(pane.pathList) do want[#want + 1] = p end
   if pane.pending then
     for _, p in ipairs(pane.pending.paths) do want[#want + 1] = p end
   end
-  if #want == 0 then return false end
+  if #want == 0 then pane.awaitRestore = nil; return false end
 
   local snap = finder.snapshot()
-  local bounds = snap and finder.boundsById() or nil
-  if not (snap and bounds) then return false end
+  if not snap then return false, true end
 
-  -- Group the tabs nobody owns by the frame they report: one group per window.
-  local groups = {}
-  for _, t in ipairs(snap) do
-    local b = bounds[t.id]
-    if b and t.path ~= "" and not M.sideOfTab(t.id) then
-      local home = nil
-      for _, g in ipairs(groups) do
-        if nearFrame(g.frame, b) then home = g; break end
-      end
-      if not home then
-        home = { frame = b, ids = {}, paths = {} }
-        groups[#groups + 1] = home
-      end
-      home.ids[#home.ids + 1]     = t.id
-      home.paths[#home.paths + 1] = t.path
+  local windows = finder.axWindows()
+  local tabs = {}
+  for _, tab in ipairs(snap) do
+    if tab.path ~= "" and not M.sideOfTab(tab.id) then
+      tabs[tab.id] = tab
     end
   end
 
@@ -1157,6 +1153,52 @@ local function adoptRestored(side)
     return true
   end
 
+  local groups, uncertain = {}, false
+  local candidates, scanWindow = 0, nil
+  local wantNames = {}
+  for _, path in ipairs(want) do
+    local name = tabName(path)
+    wantNames[name] = (wantNames[name] or 0) + 1
+  end
+  for _, window in ipairs(windows) do
+    local activeId = window:id()
+    if not M.sideOfTab(activeId) then
+      local titles, selected = finder.tabTitles(window)
+      local activeTab = tabs[activeId]
+      if #titles == 0 and activeTab then
+        titles = { activeTab.name ~= "" and activeTab.name or tabName(activeTab.path) }
+        selected = 1
+      end
+      local matches, usedNames = #titles == #want, {}
+      for _, title in ipairs(titles) do
+        usedNames[title] = (usedNames[title] or 0) + 1
+        if usedNames[title] > (wantNames[title] or 0) then matches = false end
+      end
+      if matches and (#want > 1 or isPaneFrameOf(side, window:frame())) then
+        candidates = candidates + 1
+        local group = observations[activeId]
+        if #titles == 1 and activeTab and not window:isMinimized() then
+          group = { frame = window:frame(), ids = { activeId },
+                    paths = { activeTab.path }, activeId = activeId }
+        end
+        if group then
+          local complete = #group.ids == #titles and selected ~= nil and
+            group.ids[selected] == activeId and not window:isMinimized()
+          for index, id in ipairs(group.ids) do
+            if not tabs[id] or tabs[id].path ~= group.paths[index] or
+               tabName(group.paths[index]) ~= titles[index] then complete = false end
+          end
+          if complete then groups[#groups + 1] = group else uncertain = true end
+        else
+          uncertain = true
+          if #titles > 1 and selected and not window:isMinimized() and
+             observations[activeId] == nil then scanWindow = window end
+        end
+      end
+    end
+  end
+  if candidates == 1 and scanWindow then return false, true, scanWindow end
+
   local found, several = nil, false
   for _, g in ipairs(groups) do
     if sameBag(g.paths) and (#want > 1 or isPaneFrameOf(side, g.frame)) then
@@ -1164,15 +1206,30 @@ local function adoptRestored(side)
       found = found or g
     end
   end
-  if not found then return false end
   if several then
     log.i(string.format("more than one restored window holds the %s pane's folders; " ..
-                        "making a new pane instead", side))
+                        "waiting for an unambiguous window", side))
+    return false, true
+  end
+  if not found then
+    local available = {}
+    for _, tab in pairs(tabs) do
+      available[tab.path] = (available[tab.path] or 0) + 1
+    end
+    local possible = #want > 0
+    for _, path in ipairs(want) do
+      available[path] = (available[path] or 0) - 1
+      if available[path] < 0 then possible = false end
+    end
+    if uncertain or possible or not finalAttempt then return false, true end
+    pane.awaitRestore = nil
     return false
   end
+  if uncertain then return false, true end
 
+  pane.awaitRestore = nil
   pane.tabIds, pane.pathList = found.ids, found.paths
-  pane.activeId   = found.ids[1]
+  pane.activeId   = found.activeId
   pane.activePath = (pane.pending and pane.pending.activePath) or pane.activePath
   pane.pending    = nil
   pane.origin     = "reattach"
@@ -1186,15 +1243,49 @@ end
 
 --- Create whichever sides are missing, then call `cb()`.
 -- Phase 1 restores one tab per side; the remaining tabs are Phase 2.
-local function ensurePanes(cb, retried)
+local function ensurePanes(cb, retried, restoreTries, observations, serial)
+  serial = serial or recoverySerial
+  if restoresOff or serial ~= recoverySerial then return end
+  restoreTries = restoreTries or 0
+  observations = observations or {}
+  observations.scanned = observations.scanned or {}
   local created = false
+  local waiting = false
   local failed, strays = 0, {}
   for _, side in ipairs(SIDES) do
     if not isLive(side) then reclaimMinted(side) end
     -- Counts as made: the AX tree has never been asked about these ids, so the
     -- reconcile after the settle is what gives layout and raise a window.
-    if not isLive(side) and adoptRestored(side) then created = true end
+    local unsettled = false
     if not isLive(side) then
+      local restored, scanWindow
+      restored, unsettled, scanWindow = adoptRestored(side, restoreTries >= 3, observations)
+      if scanWindow and not observations.scanned[side] then
+        observations.scanned[side] = true
+        local activeId = scanWindow:id()
+        local scanPid = finderPid()
+        restoreScanInFlight = true
+        return finder.scanTabs(scanWindow, cfg.settleDelay, function(group, err)
+          restoreScanInFlight = false
+          if hideAfterScan then
+            hideAfterScan = false
+            if hs.caffeinate.sessionProperties().CGSSessionScreenIsLocked then
+              if cfg.hideMode == "hide" then finder.setHidden(true) end
+              return
+            end
+            return M.hide()
+          end
+          if restoresOff or serial ~= recoverySerial or finderPid() ~= scanPid or
+             hs.caffeinate.sessionProperties().CGSSessionScreenIsLocked then return end
+          observations[activeId] = group or false
+          if err then log.w("restored tab verification: " .. tostring(err)) end
+          ensurePanes(cb, retried, restoreTries, observations, serial)
+        end, function() return restoresOff or serial ~= recoverySerial end)
+      end
+      if restored then created = true end
+    end
+    if unsettled then waiting = true end
+    if not isLive(side) and not unsettled then
       local plan, activeIdx = rebuildPlan(side)
       local path = plan[1]
       local id, err, stray = finder.openWindowAt(path)
@@ -1230,6 +1321,19 @@ local function ensurePanes(cb, retried)
     end
   end
 
+  if waiting then
+    if finder.isHidden() then finder.setHidden(false) end
+    if restoreTries < 3 then
+      return hs.timer.doAfter(0.5, function()
+        if restoresOff or serial ~= recoverySerial then return end
+        M.reconcile()
+        ensurePanes(cb, retried, restoreTries + 1, observations, serial)
+      end)
+    end
+    hs.alert.show("[DropFinder] Could not identify a restored Finder window safely. " ..
+                  "Try again when Finder finishes opening, or use Adopt on the intended window.")
+  end
+
   -- A Finder that has just relaunched and has not been activated yet hands out
   -- windows nobody can address (see finder.openWindowAt), so the first attempt
   -- after `killall Finder` fails for both sides and leaves two untargeted
@@ -1242,10 +1346,11 @@ local function ensurePanes(cb, retried)
     log.w("Finder is not answering for its windows yet; waking it and retrying")
     hs.application.launchOrFocusByBundleID(FINDER_BUNDLE)
     return hs.timer.doAfter(0.5, function()
+      if restoresOff or serial ~= recoverySerial then return end
       -- Now that windows can be addressed, take back the ones we could not use.
       finder.closeTabs(strays)
       M.reconcile()
-      ensurePanes(cb, true)
+      ensurePanes(cb, true, restoreTries, observations, serial)
     end)
   end
 
@@ -1253,6 +1358,7 @@ local function ensurePanes(cb, retried)
     -- Give Finder time to publish the new window to the AX tree before we try to
     -- position or focus it.
     hs.timer.doAfter(cfg.settleDelay, function()
+      if restoresOff or serial ~= recoverySerial then return end
       M.reconcile()
       cb()
     end)
@@ -1485,6 +1591,7 @@ end
 --- Bring the panes to the Space showing on `screen`, then call `cb()`.
 -- Must run after unhide(): a minimized window has no meaningful Space.
 local function moveToCurrentSpace(screen, cb)
+  local serial = recoverySerial
   if not cfg.crossSpace then return cb() end
   local target = currentSpaceOf(screen)
   if not target then
@@ -1565,6 +1672,7 @@ local function moveToCurrentSpace(screen, cb)
   end
 
   local function finish()
+    if serial ~= recoverySerial then return end
     if #stuck > 0 then
       if cfg.crossSpaceFallback == "recreate" then
         return recreateOnCurrentSpace(stuck, cb)
@@ -1576,6 +1684,7 @@ local function moveToCurrentSpace(screen, cb)
     end
     if moved then
       return hs.timer.doAfter(cfg.settleDelay, function()
+        if serial ~= recoverySerial then return end
         M.reconcile()
         cb()
       end)
@@ -1588,6 +1697,7 @@ local function moveToCurrentSpace(screen, cb)
   -- moment to arrive, then ask where it is.  A hop that did not take is handed
   -- to the fallback like any other stuck pane.
   hs.timer.doAfter(cfg.settleDelay, function()
+    if serial ~= recoverySerial then return end
     for _, h in ipairs(hopped) do
       if isOnSpace(h.id, target) == false then
         stuck[#stuck + 1] = h.side
@@ -1744,15 +1854,28 @@ end
 -- pane to exist.  It is called before completeRebuilds(), which deliberately
 -- runs on its own for the next few hundred ms.
 function M.show(done)
+  if restoreScanInFlight then return end
+  recoverySerial = recoverySerial + 1
+  local serial = recoverySerial
   restoresOff = false     -- asking for the panel asks for its tabs too
   capturePrevApp()
   M.reconcile()
+  for _, side in ipairs(SIDES) do
+    if panes[side].awaitRestore then recoveryShown = true end
+  end
   local screen = geometry.pickScreen(cfg.screenPolicy)
   ensurePanes(function()
+    if serial ~= recoverySerial then return end
+    recoveryShown = false
+    for _, side in ipairs(SIDES) do
+      if panes[side].awaitRestore then recoveryShown = true end
+    end
     unhide(function()
+      if serial ~= recoverySerial then return end
       -- After unhide, before layout: a minimized window has no Space to speak
       -- of, and a recreate fallback would undo a layout done first.
       moveToCurrentSpace(screen, function()
+        if serial ~= recoverySerial then return end
         layout(screen)
         M.raise()
         -- Before completeRebuilds() on purpose: the panel should be usable now,
@@ -1820,6 +1943,12 @@ end
 -- another app's window to the back, so that is as far down as a pane can go --
 -- under that app's windows, still over everything else.
 function M.hide()
+  recoverySerial = recoverySerial + 1
+  recoveryShown = false
+  if restoreScanInFlight then
+    hideAfterScan = true
+    return
+  end
   M.persistNow()          -- reconciles first, so the parking below sees a fresh model
   M.suppress(0.6)
 
@@ -1858,6 +1987,7 @@ end
 
 --- The hotkey: hidden -> show, shown but unfocused -> raise, focused -> hide.
 function M.toggle()
+  if restoreScanInFlight then return M.hide() end
   -- state() answers from the AX window table the last reconcile filled in, so a
   -- reconcile that could not see anything leaves it answering "hidden" for as
   -- long as nothing refreshes it.  Measured: the spoon started while the screen
@@ -1865,6 +1995,12 @@ function M.toggle()
   -- showed a panel that was already up instead of putting it away.  100ms on the
   -- hotkey is worth not acting on a stale verdict.
   M.reconcile()
+  for _, side in ipairs(SIDES) do
+    if panes[side].awaitRestore then
+      if recoveryShown and not finder.isHidden() then return M.hide() end
+      return M.show()
+    end
+  end
   local s = M.state()
   log.d("toggle from state: " .. s)
   if s == "hidden" then
@@ -2441,6 +2577,8 @@ end
 
 --- Forget everything and start over from cfg.defaultPaths on the next show().
 function M.resetState()
+  recoverySerial = recoverySerial + 1
+  recoveryShown = false
   store.clear()
   panes = { left = newPane("left"), right = newPane("right") }
   draining, restoresOff = { left = false, right = false }, false
@@ -2455,6 +2593,8 @@ function M.restoreAll()
   -- dropping it here would mean stopping the spoon silently forgot the tabs it
   -- had not made yet.
   restoresOff = true
+  recoverySerial = recoverySerial + 1
+  recoveryShown, hideAfterScan = false, false
   for _, side in ipairs(SIDES) do draining[side] = false end
   M.reconcile()
   -- Get whatever is in the Dock out of it, whichever way it got there: our own

@@ -322,6 +322,113 @@ function M.selectTab(win, i)
   return false
 end
 
+function M.scanTabs(win, delay, cb, cancelled)
+  delay = math.max(delay or 0, 0.35)
+  local app = M.app()
+  local pid = app and app:pid()
+  local buttons, titles, selected, originalId, result
+  local function ready()
+    local current = M.app()
+    return current and current:pid() == pid and
+      not hs.caffeinate.sessionProperties().CGSSessionScreenIsLocked
+  end
+  local function readButtons(handle)
+    local bar = assert(M.tabBar(handle), "tab bar is unavailable")
+    local fresh = {}
+    for _, child in ipairs(bar:attributeValue("AXChildren") or {}) do
+      if child:attributeValue("AXRole") == "AXRadioButton" then
+        local title = child:attributeValue("AXTitle")
+        if title and title ~= "" then fresh[#fresh + 1] = child end
+      end
+    end
+    assert(#fresh == #titles, "tab bar is incomplete")
+    return fresh
+  end
+  local ok, err = pcall(function()
+    assert(ready(), "Finder is unavailable or screen is locked")
+    assert(not win:isMinimized(), "window is minimized")
+    titles, selected = M.tabTitles(win)
+    assert(#titles > 1 and selected, "tab bar is unavailable")
+    buttons = readButtons(win)
+    originalId = win:id()
+    result = { ids = {}, paths = {}, activeId = originalId, frame = win:frame() }
+  end)
+  if not ok then return cb(nil, tostring(err)) end
+
+  local function current(index)
+    -- Finder can temporarily omit AXWindow after changing tabs. Stay within
+    -- this candidate's AX tree; never substitute a similarly titled window.
+    local element = assert(buttons[index]:attributeValue("AXWindow") or
+      buttons[index]:attributeValue("AXTopLevelUIElement"), "window disappeared")
+    local handle = assert(element:asHSWindow(), "window disappeared")
+    local observed, active = M.tabTitles(handle)
+    assert(#observed == #titles and active == index, "tab selection did not settle")
+    for position, title in ipairs(titles) do
+      assert(observed[position] == title, "tab bar changed during verification")
+    end
+    buttons = readButtons(handle)
+    return handle
+  end
+  local function observe(index, done, attempt)
+    local success, value = pcall(function()
+      assert(ready(), "Finder is unavailable or screen is locked")
+      return current(index)
+    end)
+    if success then return done(value) end
+    -- Retry the read, not AXPress: a lagging AX tree must not cause more tab
+    -- switches. Three observations bound the wait even if AX stays unavailable.
+    if (attempt or 0) < 2 and ready() then
+      return hs.timer.doAfter(delay, function() observe(index, done, (attempt or 0) + 1) end)
+    end
+    done(nil, tostring(value))
+  end
+  local function finish(failure)
+    local restored, restoreError = pcall(function()
+      assert(ready(), "Finder is unavailable or screen is locked")
+      buttons[selected]:performAction("AXPress")
+    end)
+    if not restored then return cb(nil, tostring(restoreError)) end
+    hs.timer.doAfter(delay, function()
+      observe(selected, function(handle, restoreFailure)
+        if not handle then return cb(nil, restoreFailure) end
+        if handle:id() ~= originalId then return cb(nil, "original tab was not restored") end
+        cb(not failure and result or nil, failure)
+      end)
+    end)
+  end
+  local used = {}
+  local function step(index)
+    if cancelled and cancelled() then return finish("tab verification cancelled") end
+    if index > #buttons then return finish() end
+    local pressed, pressError = pcall(function()
+      assert(ready(), "Finder is unavailable or screen is locked")
+      buttons[index]:performAction("AXPress")
+    end)
+    if not pressed then return finish(tostring(pressError)) end
+    hs.timer.doAfter(delay, function()
+      observe(index, function(handle, readError)
+        if cancelled and cancelled() then return finish("tab verification cancelled") end
+        if not handle then return finish(readError) end
+        local success, failure = pcall(function()
+          local id = handle:id()
+          assert(id and not used[id], "tab identity is unavailable or repeated")
+          local snapshot = assert(M.snapshot(), "tab snapshot is unavailable")
+          local path
+          for _, tab in ipairs(snapshot) do
+            if tab.id == id then path = tab.path; break end
+          end
+          assert(path and path ~= "", "selected tab path is unavailable")
+          used[id] = true
+          result.ids[index], result.paths[index] = id, path
+        end)
+        if not success then return finish(tostring(failure)) end
+        step(index + 1)
+      end)
+    end)
+  end
+  step(1)
+end
+
 -- ── Writing ────────────────────────────────────────────────────────────────
 
 --- Dig a window id out of an AppleScript object specifier.

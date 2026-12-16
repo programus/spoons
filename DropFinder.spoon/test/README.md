@@ -19,7 +19,8 @@ test/mutate.sh       # the mutation gate
 | `pure_spec.lua` | `config.lua`, `geometry.lua`, `store.lua` — no windows involved at all |
 | `static_spec.lua` | Cross-reference check: every `M.x` / injected dep a lib calls actually exists, so a rename cannot rot a rarely-taken branch |
 | `hotkey_spec.lua` | `init.lua`: `configure` → `start` → `bindHotkeys` → `stop`, with a fake `hs.hotkey` that hands back deletable handles. The only suite that loads `init.lua`, so the only one where `start()` and `stop()` run at all |
-| `panel_spec.lua` | `panel.lua` against the simulator: show / hide / raise, the tri-state, tab tracking, multi-tab rebuilds, display changes, cross-Space, adopt, persistence, requirement 9, both `hideMode`s |
+| `panel_spec.lua` | `panel.lua` against the simulator: show / hide / raise, the tri-state, tab tracking, multi-tab rebuilds, display changes, cross-Space, adopt, persistence, requirement 9, both `hideMode`s; real `finder.scanTabs` against simulated AX buttons, including duplicate snapshot paths, selection restoration, cancel-and-hide hotkeys, bounded scans and AX read retries, refreshed buttons, cancelled callback isolation and lock/restart safety |
+| `watchers_spec.lua` | Navigation persistence through real panel/store modules: debounce, same-title checkpoints, locked sessions, floating-window isolation, disabled persistence and timer cancellation on stop |
 
 `static_spec.lua` also checks `config_example.lua`: it must survive
 `loadConfig`, and every key it documents must be one the validator knows — an
@@ -41,6 +42,7 @@ example.
   ≥40×52px of any window inside the screen union; Finder refuses to be shorter
   than 344px; `setFrame` emits `windowMoved` for our own moves too; a move that
   crosses displays reads back stale for a moment (`opts.staleFrameReads`).
+  Scanner fault injection also covers transient/permanent missing AXWindow attributes and invalidated tab buttons (`scanWindowMissingReads`, `invalidateScanButtons`, `scanTopLevelAvailable`); these are defensive simulations, not a claim that the live attribute failure was reproduced.
   Timers are drained explicitly (`world.drain()`), so tests never sleep;
   `world.step()` runs a single round instead, which is how a test interrupts an
   async sequence half way (a pane closed mid-rebuild, adopt pressed while a
@@ -61,6 +63,15 @@ the same windows over.  Nothing distinguishes that lie from "the user closed the
 last window" except the second opinion, which is why `reconcile` asks
 Accessibility before believing an empty snapshot, and why `world.snapshotOmits`
 exists to tell the same lie about a single window.
+
+Restored-tab identity tests also keep a second window's identical paths in the
+AppleScript snapshot while excluding that window from AX, as can happen on
+another Space. The scanner is the real `finder.lua` implementation, not a second
+simulation of its algorithm. Only its I/O dependencies are replaced: the AX tab
+buttons expose the currently selected tab's window id, and paths come from the
+simulated snapshot. This models the candidate-local selection method verified
+on 2026-10-20. A pending restored side retains its layout slot; a genuinely
+closed side still lets its sibling expand as before.
 
 Two more knobs model the same kind of gap in time rather than in coverage.
 `world.lagNextNewTab` makes Finder take one round longer to publish the next new

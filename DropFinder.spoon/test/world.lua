@@ -39,6 +39,9 @@ function W.new(screens, opts)
     finderRunning = true,
     finderPid = 4321,            -- changes when the Finder process restarts
   }
+  hs.caffeinate = { sessionProperties = function()
+    return { CGSSessionScreenIsLocked = world.locked or false }
+  end }
 
   -- ── clock and timers (drained explicitly, so tests are deterministic) ────
   hs.timer.secondsSinceEpoch = function() return world.now end
@@ -583,7 +586,54 @@ function W.new(screens, opts)
   function F.tabBar(win)
     local rw = win._rw
     if not rw or #rw.tabs < 2 then return nil end
-    return {}
+    local children = {}
+    local generation = world.scanBarGeneration or 0
+    for index, tab in ipairs(rw.tabs) do
+      local position, path = index, tab.path
+      children[#children + 1] = {
+        attributeValue = function(_, name)
+          if name == "AXRole" then return "AXRadioButton" end
+          if name == "AXTitle" then return displayName(path) end
+          if name == "AXWindow" then
+            if (world.scanWindowMissingReads or 0) > 0 then
+              world.scanWindowMissingReads = world.scanWindowMissingReads - 1
+              return nil
+            end
+            if world.invalidateScanButtons and generation ~= (world.scanBarGeneration or 0) then
+              return nil
+            end
+            return { asHSWindow = function() return mkwin(rw, rw.active) end }
+          end
+          if name == "AXTopLevelUIElement" and world.scanTopLevelAvailable then
+            return { asHSWindow = function() return mkwin(rw, rw.active) end }
+          end
+        end,
+        performAction = function()
+          if world.invalidateScanButtons and generation ~= (world.scanBarGeneration or 0) then
+            error("stale tab button")
+          end
+          if world.failScanAt == position then error("tab press failed") end
+          if world.ignoreScanAt ~= position then
+            if rw.active ~= position then
+              world.scanBarGeneration = (world.scanBarGeneration or 0) + 1
+            end
+            rw.active = position
+          end
+          world.log[#world.log + 1] = "scanTab:" .. position
+        end,
+      }
+    end
+    return { attributeValue = function(_, name)
+      if name == "AXChildren" then return children end
+    end }
+  end
+
+  function F.scanTabs(win, delay, cb, cancelled)
+    local library = os.getenv("DF_LIB") or (HERE .. "/../lib/")
+    local reader = dofile(library .. "finder.lua")
+    reader.app, reader.tabBar = F.app, F.tabBar
+    reader.tabTitles, reader.snapshot = F.tabTitles, F.snapshot
+    return reader.scanTabs(win, delay, cb, cancelled)
   end
 
   function F.selectTab(win, i)

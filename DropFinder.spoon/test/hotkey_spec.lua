@@ -69,7 +69,7 @@ local function boot(rawCfg)
     end,
     windowCreated = "created", windowDestroyed = "destroyed",
     windowMoved = "moved", windowMinimized = "min",
-    windowUnminimized = "unmin", windowFocused = "focused",
+    windowUnminimized = "unmin", windowFocused = "focused", windowTitleChanged = "title",
   }
   hs.application.watcher = { new = watcherObj, launched = "launched",
                              terminated = "terminated" }

@@ -2749,6 +2749,580 @@ do
   p2.show(); w2.drain()
   ck("the left side is neither of them",
      not p2.sideOfTab(a.tabs[1].id) and not p2.sideOfTab(b.tabs[1].id))
+  ck("multiple identical candidates are not probed", countLog(w2, "^scanTab:") == 0)
+end
+
+section("restored panes use real tab bars despite stale background bounds")
+do
+  local p2, w2, leftRecipe, rightRecipe = panelWithTabs()
+  w2.windows = {}
+  p2.onFinderTerminated(); w2.drain()
+  w2.finderPid = w2.finderPid + 1
+  local restoredLeft = restore(w2, leftRecipe)
+  local restoredRight = restore(w2, rightRecipe)
+  restoredRight.frame.x = restoredRight.frame.x + 1
+  restoredRight.frame.y = restoredRight.frame.y + 9
+  for index, tab in ipairs(restoredLeft.tabs) do
+    if index ~= restoredLeft.active then
+      tab.bounds = { x = 3480, y = 748, w = 920, h = 576 }
+    end
+  end
+  p2.onFinderLaunched()
+  p2.show(); w2.drain()
+  ck("stale background bounds do not create a third window", #w2.windows == 2, #w2.windows)
+  ck("all restored left tabs are owned by the left pane",
+     sortedIds(paneOf(p2, "left")) == idsOf(restoredLeft))
+  ck("single-tab restored panes still accept a small cascade",
+     sortedIds(paneOf(p2, "right")) == idsOf(restoredRight))
+end
+
+section("restored tabs use verified ids despite identical paths outside the AX view")
+do
+  local p2, w2, leftRecipe, rightRecipe = panelWithTabs()
+  w2.windows = {}
+  p2.onFinderTerminated(); w2.drain()
+  w2.finderPid = w2.finderPid + 1
+  local restoredLeft = restore(w2, leftRecipe)
+  local restoredRight = restore(w2, rightRecipe)
+  local other = restore(w2, leftRecipe)
+  w2.axCanSee = function(window) return window ~= other end
+  restoredLeft.active = 2
+  p2.show(); w2.drain()
+  ck("duplicate snapshot paths do not block the visible left window",
+     sortedIds(paneOf(p2, "left")) == idsOf(restoredLeft))
+  ck("ids outside the real candidate are never borrowed",
+     not p2.sideOfTab(other.tabs[1].id) and not p2.sideOfTab(other.tabs[2].id))
+  ck("the original selected tab survives identity verification", restoredLeft.active == 2)
+  ck("the right window returns to its half-width slot", restoredRight.frame.w == rightRecipe.frame.w)
+  ck("the unrelated window stays in its original frame", other.frame.x == leftRecipe.frame.x
+     and other.frame.w == leftRecipe.frame.w)
+  ck("identity verification does not create a fourth window", #w2.windows == 3)
+end
+
+section("an unresolved restored side retains its layout slot")
+do
+  local p2, w2, leftRecipe, rightRecipe = panelWithTabs()
+  w2.windows = {}
+  p2.onFinderTerminated(); w2.drain()
+  w2.finderPid = w2.finderPid + 1
+  local restoredLeft = restore(w2, leftRecipe)
+  local restoredRight = restore(w2, rightRecipe)
+  w2.snapshotOmits = { [restoredLeft.tabs[2].id] = true }
+  p2.show(); w2.drain()
+  ck("an unresolved left side stays pending", paneOf(p2, "left").awaitRestore == true)
+  ck("the right side does not expand over an unresolved left side",
+     restoredRight.frame.w == rightRecipe.frame.w and restoredRight.frame.x == rightRecipe.frame.x)
+  w2.snapshotOmits = nil
+  w2.frontmost = "com.apple.finder"
+  w2.focusedId = restoredRight.tabs[restoredRight.active].id
+  p2.toggle(); w2.drain()
+  ck("a focused surviving side can hide while its sibling is unresolved",
+     paneOf(p2, "left").awaitRestore == true and p2.state() == "hidden")
+  p2.toggle(); w2.drain()
+  ck("showing again retries recovery of the unresolved side",
+     sortedIds(paneOf(p2, "left")) == idsOf(restoredLeft))
+end
+
+section("duplicate folder names within one restored window retain their real ids")
+do
+  local p2, w2, leftRecipe, rightRecipe = panelWithTabs()
+  local left = w2.windowOfId(paneOf(p2, "left").tabIds[1])
+  left.tabs[2].path, left.tabs[3].path = "/usr/bin", "/bin"
+  p2.reconcile()
+  leftRecipe.paths = { HOME .. "/Downloads", "/usr/bin", "/bin" }
+  w2.windows = {}
+  p2.onFinderTerminated(); w2.drain()
+  w2.finderPid = w2.finderPid + 1
+  local restoredLeft = restore(w2, leftRecipe)
+  restore(w2, rightRecipe)
+  p2.show(); w2.drain()
+  ck("identical tab titles are resolved by actual selection",
+     sortedIds(paneOf(p2, "left")) == idsOf(restoredLeft))
+  ck("same-named folders keep their full paths in tab order",
+     table.concat(paneOf(p2, "left").pathList, ",") == table.concat(leftRecipe.paths, ","))
+end
+
+section("a cached tab scan cannot override a newer full path with the same name")
+do
+  local p2, w2, leftRecipe, rightRecipe = panelWithTabs()
+  w2.windows = {}
+  p2.onFinderTerminated(); w2.drain()
+  w2.finderPid = w2.finderPid + 1
+  local restoredLeft = restore(w2, leftRecipe)
+  restore(w2, rightRecipe)
+  local scan = w2.finder.scanTabs
+  w2.finder.scanTabs = function(window, delay, cb, cancelled)
+    return scan(window, delay, function(group, err)
+      restoredLeft.tabs[2].path = "/System/Applications"
+      cb(group, err)
+    end, cancelled)
+  end
+  p2.show(); w2.drain()
+  ck("a stale full path does not authorize ownership", not p2.sideOfTab(restoredLeft.tabs[1].id))
+end
+
+section("matching tab names never substitute for matching full paths")
+do
+  local p2, w2, leftRecipe, rightRecipe = panelWithTabs()
+  w2.windows = {}
+  p2.onFinderTerminated(); w2.drain()
+  w2.finderPid = w2.finderPid + 1
+  local floater = restore(w2, leftRecipe)
+  floater.tabs[2].path = "/System/Applications"
+  restore(w2, rightRecipe)
+  p2.show(); w2.drain()
+  ck("a different full path leaves the candidate floating", not p2.sideOfTab(floater.tabs[1].id))
+  ck("a genuinely missing saved pane is rebuilt", #w2.windows == 3)
+end
+
+section("an incomplete restored snapshot is retried before creating windows")
+do
+  local p2, w2, leftRecipe, rightRecipe = panelWithTabs()
+  w2.windows = {}
+  p2.onFinderTerminated(); w2.drain()
+  w2.finderPid = w2.finderPid + 1
+  local restoredLeft = restore(w2, leftRecipe)
+  restore(w2, rightRecipe)
+  w2.snapshotOmits = { [restoredLeft.tabs[2].id] = true }
+  p2.onFinderLaunched()
+  p2.show()
+  ck("no replacement is opened before the retry", #w2.windows == 2, #w2.windows)
+  ck("the recovery opportunity is retained", paneOf(p2, "left").awaitRestore == true)
+  w2.snapshotOmits = nil
+  w2.drain()
+  ck("the retry reuses the restored pane", #w2.windows == 2
+     and sortedIds(paneOf(p2, "left")) == idsOf(restoredLeft))
+end
+
+section("unreadable restored tabs do not duplicate windows or retry forever")
+do
+  local p2, w2, leftRecipe, rightRecipe = panelWithTabs()
+  w2.windows = {}
+  p2.onFinderTerminated(); w2.drain()
+  w2.finderPid = w2.finderPid + 1
+  local restoredLeft = restore(w2, leftRecipe)
+  restore(w2, rightRecipe)
+  w2.snapshotOmits = { [restoredLeft.tabs[2].id] = true }
+  p2.onFinderLaunched()
+  p2.show(); w2.drain()
+  ck("no third window is opened after bounded retries", #w2.windows == 2, #w2.windows)
+  ck("the missing pane keeps its recovery opportunity", paneOf(p2, "left").awaitRestore == true)
+  ck("the user is told recovery needs another attempt", #w2.alerts > 0)
+  w2.snapshotOmits = nil
+  p2.show(); w2.drain()
+  ck("a later press can still take the original window back",
+     sortedIds(paneOf(p2, "left")) == idsOf(restoredLeft) and #w2.windows == 2)
+end
+
+section("restored tabs with shared names are verified inside the candidate window")
+do
+  local p2, w2, leftRecipe, rightRecipe = panelWithTabs()
+  w2.windows = {}
+  p2.onFinderTerminated(); w2.drain()
+  w2.finderPid = w2.finderPid + 1
+  local restoredLeft = restore(w2, leftRecipe)
+  restore(w2, rightRecipe)
+  local floater = w2.newWindow({ "/Library", "/usr" })
+  p2.onFinderLaunched()
+  p2.show(); w2.drain()
+  ck("the real candidate's tabs are verified instead of guessed",
+     sortedIds(paneOf(p2, "left")) == idsOf(restoredLeft))
+  ck("the floating window stays unowned", not p2.sideOfTab(floater.tabs[1].id))
+  ck("ambiguity does not create another window", #w2.windows == 3, #w2.windows)
+end
+
+section("tab identity scanning restores selection on success, failure and cancellation")
+do
+  local function scene()
+    local _, w2 = boot()
+    local window = w2.newWindow({ HOME .. "/Downloads", "/Applications", "/usr" })
+    window.active = 3
+    return w2, window
+  end
+  local function scan(w2, window, cancelled)
+    local answer = {}
+    w2.finder.scanTabs(w2.mkwin(window, window.active), 0.1, function(group, err)
+      answer.group, answer.err = group, err
+      answer.calls = (answer.calls or 0) + 1
+    end, cancelled)
+    return answer
+  end
+  local w2, window = scene()
+  local answer = scan(w2, window)
+  ck("identity scans yield rather than blocking the hotkey", answer.calls == nil)
+  w2.drain()
+  ck("the scanner returns the exact real ids", answer.group
+     and table.concat(answer.group.ids, ",") == idsOf(window))
+  ck("the scanner returns paths in tab order", answer.group
+     and table.concat(answer.group.paths, ",") == HOME .. "/Downloads,/Applications,/usr")
+  ck("the selected anchor is unchanged", answer.group and answer.group.activeId == window.tabs[3].id)
+  ck("success restores selection and completes once", window.active == 3 and answer.calls == 1)
+
+  w2, window = scene()
+  w2.failScanAt = 2
+  answer = scan(w2, window)
+  w2.drain()
+  ck("a failed tab press is not a partial identity result", not answer.group and answer.err ~= nil)
+  ck("a failed scan restores the original selection", window.active == 3 and answer.calls == 1)
+
+  w2, window = scene()
+  w2.ignoreScanAt = 2
+  answer = scan(w2, window)
+  w2.drain()
+  ck("a tab press that did not select is detected", not answer.group and answer.err ~= nil)
+  ck("a no-op press still restores the original selection", window.active == 3)
+
+  w2, window = scene()
+  w2.snapshotOmits = { [window.tabs[2].id] = true }
+  answer = scan(w2, window)
+  w2.drain()
+  ck("a selected tab missing from AppleScript is not guessed", not answer.group and answer.err ~= nil)
+  ck("a missing path still restores the original selection", window.active == 3)
+
+  w2, window = scene()
+  local cancelled = false
+  answer = scan(w2, window, function() return cancelled end)
+  cancelled = true
+  w2.drain()
+  ck("cancelled scans return no identity result", not answer.group and answer.err ~= nil)
+  ck("cancellation restores the original selection", window.active == 3)
+
+  w2, window = scene()
+  answer = scan(w2, window)
+  window.tabs[2].path = "/Library"
+  w2.drain()
+  ck("changed tab bars invalidate a scan", not answer.group and answer.err ~= nil)
+
+  w2, window = scene()
+  w2.locked = true
+  answer = scan(w2, window)
+  w2.drain()
+  ck("locked sessions do not start a scan", not answer.group and window.active == 3)
+  ck("locked sessions never press a tab", countLog(w2, "^scanTab:") == 0)
+
+  w2, window = scene()
+  answer = scan(w2, window)
+  w2.locked = true
+  w2.drain()
+  ck("locking during a scan aborts it", not answer.group and answer.calls == 1)
+  ck("locking prevents any further tab presses", countLog(w2, "^scanTab:") == 1)
+
+  w2, window = scene()
+  answer = scan(w2, window)
+  w2.finderPid = w2.finderPid + 1
+  w2.drain()
+  ck("a restarted Finder invalidates the old scan", not answer.group and answer.err ~= nil)
+end
+
+section("a second hotkey cancels restored-tab scanning and hides Finder")
+do
+  local p2, w2, leftRecipe, rightRecipe, cfg2 = panelWithTabs()
+  cfg2.hideMode = "hide"
+  w2.windows = {}
+  p2.onFinderTerminated(); w2.drain()
+  w2.finderPid = w2.finderPid + 1
+  local restoredLeft = restore(w2, leftRecipe)
+  restore(w2, rightRecipe)
+  p2.toggle()
+  local presses = countLog(w2, "^scanTab:")
+  p2.toggle(); p2.show()
+  ck("a second hotkey does not start a second scan", countLog(w2, "^scanTab:") == presses)
+  w2.drain()
+  ck("cancellation does not adopt the scanned pane", #paneOf(p2, "left").tabIds == 0)
+  ck("the second hotkey hides Finder after restoring selection", w2.finderHidden == true
+     and restoredLeft.active == 1)
+  ck("cancelled callbacks cannot reopen Finder", #w2.timers == 0 and #w2.windows == 2)
+  p2.toggle(); w2.drain()
+  ck("a later hotkey can recover the original panes", not w2.finderHidden
+     and sortedIds(paneOf(p2, "left")) == idsOf(restoredLeft))
+end
+
+section("failed restored-window scans run only once per side per show")
+do
+  local p2, w2, leftRecipe, rightRecipe, cfg2 = panelWithTabs()
+  cfg2.hideMode = "hide"
+  w2.windows = {}
+  p2.onFinderTerminated(); w2.drain()
+  w2.finderPid = w2.finderPid + 1
+  local restoredLeft = restore(w2, leftRecipe)
+  restore(w2, rightRecipe)
+  w2.ignoreScanAt = 2
+  local scans = 0
+  local scan = w2.finder.scanTabs
+  w2.finder.scanTabs = function(...)
+    scans = scans + 1
+    return scan(...)
+  end
+  p2.toggle(); w2.drain()
+  ck("waiting for recovery does not rescan a failed candidate", scans == 1, scans)
+  ck("the unresolved recipe remains intact", paneOf(p2, "left").awaitRestore == true
+     and #paneOf(p2, "left").pathList == #leftRecipe.paths)
+  p2.toggle(); w2.drain()
+  ck("after a failed recovery the next hotkey hides instead of rescanning",
+     w2.finderHidden == true and scans == 1)
+  w2.ignoreScanAt = nil
+  p2.toggle(); w2.drain()
+  ck("showing again starts a fresh recovery opportunity", scans == 2
+     and sortedIds(paneOf(p2, "left")) == idsOf(restoredLeft))
+end
+
+section("another Finder restart does not inherit an earlier recovery's hide intent")
+do
+  local p2, w2, leftRecipe, rightRecipe, cfg2 = panelWithTabs()
+  cfg2.hideMode = "hide"
+  for attempt = 1, 2 do
+    w2.windows = {}
+    p2.onFinderTerminated(); w2.drain()
+    w2.finderPid = w2.finderPid + 1
+    local restoredLeft = restore(w2, leftRecipe)
+    restore(w2, rightRecipe)
+    p2.toggle(); w2.drain()
+    ck("restart " .. attempt .. " recovers on its first hotkey", not w2.finderHidden
+       and sortedIds(paneOf(p2, "left")) == idsOf(restoredLeft))
+  end
+end
+
+section("a lock during scan cancellation does not query Finder AX while hiding")
+do
+  local p2, w2, leftRecipe, rightRecipe, cfg2 = panelWithTabs()
+  cfg2.hideMode = "hide"
+  w2.windows = {}
+  p2.onFinderTerminated(); w2.drain()
+  w2.finderPid = w2.finderPid + 1
+  restore(w2, leftRecipe)
+  restore(w2, rightRecipe)
+  p2.toggle()
+  p2.toggle()
+  w2.locked = true
+  local windows = w2.finder.axWindows
+  local lockedReads = 0
+  w2.finder.axWindows = function()
+    if w2.locked then lockedReads = lockedReads + 1 end
+    return windows()
+  end
+  w2.drain()
+  ck("locked cancellation hides Finder without AX enumeration", w2.finderHidden == true and lockedReads == 0)
+  ck("locked cancellation leaves saved recipes intact", #paneOf(p2, "left").pathList == #leftRecipe.paths)
+end
+
+section("hiding while restored-window retries are pending cancels their callbacks")
+do
+  local p2, w2, leftRecipe, rightRecipe, cfg2 = panelWithTabs()
+  cfg2.hideMode = "hide"
+  w2.windows = {}
+  p2.onFinderTerminated(); w2.drain()
+  w2.finderPid = w2.finderPid + 1
+  p2.toggle()
+  p2.toggle()
+  restore(w2, leftRecipe)
+  restore(w2, rightRecipe)
+  w2.drain()
+  ck("cancelled retry timers never start a scan", countLog(w2, "^scanTab:") == 0)
+  ck("cancelled retries keep Finder hidden", w2.finderHidden == true)
+  ck("cancelled retries leave restored windows unowned", #paneOf(p2, "left").tabIds == 0
+     and #paneOf(p2, "right").tabIds == 0 and #w2.windows == 2)
+  p2.toggle(); w2.drain()
+  ck("fresh recovery is not blocked by cancelled timers", #paneOf(p2, "left").tabIds == 3)
+end
+
+section("tab scans tolerate transient AXWindow absence without pressing again")
+do
+  local _, w2 = boot()
+  local window = w2.newWindow({ HOME .. "/Downloads", "/Applications", "/usr" })
+  window.active = 3
+  w2.scanWindowMissingReads = 2
+  local answer, failure
+  w2.finder.scanTabs(w2.mkwin(window, 3), 0.1, function(group, err)
+    answer, failure = group, err
+  end)
+  w2.drain()
+  ck("transient AX failures recover exact ids", answer and table.concat(answer.ids, ",") == idsOf(window), failure)
+  ck("AX observation retries never repeat tab presses", countLog(w2, "^scanTab:") == 4)
+  ck("a transient AX failure still restores original selection", window.active == 3)
+end
+
+section("a failed selection restoration cannot restart scanning under a new active id")
+do
+  local p2, w2, leftRecipe, rightRecipe = panelWithTabs()
+  w2.windows = {}
+  p2.onFinderTerminated(); w2.drain()
+  w2.finderPid = w2.finderPid + 1
+  local restoredLeft = restore(w2, leftRecipe)
+  restore(w2, rightRecipe)
+  local scans = 0
+  w2.finder.scanTabs = function(_, _, cb)
+    scans = scans + 1
+    restoredLeft.active = 2
+    cb(nil, "original selection could not be restored")
+  end
+  p2.show(); w2.drain()
+  ck("a changed active id does not bypass the per-side scan limit", scans == 1, scans)
+  ck("failed restoration leaves the recipe unowned", paneOf(p2, "left").awaitRestore == true
+     and #paneOf(p2, "left").tabIds == 0)
+end
+
+section("tab scans refresh invalidated buttons through their top-level window")
+do
+  local _, w2 = boot()
+  local window = w2.newWindow({ HOME .. "/Downloads", "/Applications", "/usr" })
+  window.active = 3
+  w2.invalidateScanButtons, w2.scanTopLevelAvailable = true, true
+  local answer, failure
+  w2.finder.scanTabs(w2.mkwin(window, 3), 0.1, function(group, err)
+    answer, failure = group, err
+  end)
+  w2.drain()
+  ck("renewed tab buttons preserve exact identity", answer and table.concat(answer.ids, ",") == idsOf(window), failure)
+  ck("renewed buttons restore original selection", window.active == 3)
+end
+
+section("permanently unavailable AX attributes stop without repeated tab presses")
+do
+  local _, w2 = boot()
+  local window = w2.newWindow({ HOME .. "/Downloads", "/Applications", "/usr" })
+  window.active = 3
+  w2.scanWindowMissingReads = math.huge
+  local answer, failure, calls
+  w2.finder.scanTabs(w2.mkwin(window, 3), 0.1, function(group, err)
+    answer, failure, calls = group, err, (calls or 0) + 1
+  end)
+  w2.drain()
+  ck("permanent AX absence yields one failure", not answer and failure ~= nil and calls == 1)
+  ck("permanent AX absence presses only the first and original tab",
+     countLog(w2, "^scanTab:") == 2 and window.active == 3)
+end
+
+section("hiding during a deferred show cannot bring the panel back")
+do
+  local p2, w2, cfg2 = boot()
+  cfg2.hideMode = "hide"
+  p2.show()
+  p2.hide()
+  w2.drain()
+  ck("a cancelled cold show remains hidden", w2.finderHidden == true)
+  ck("a cancelled cold show never focuses a pane", w2.focusedId == nil)
+  p2.show(); w2.drain()
+  ck("the next show can reuse the created panes", not w2.finderHidden and #w2.windows == 2)
+end
+
+section("stopping during a tab scan cancels recovery and restores the selected tab")
+do
+  local p2, w2, leftRecipe, rightRecipe = panelWithTabs()
+  w2.windows = {}
+  p2.onFinderTerminated(); w2.drain()
+  w2.finderPid = w2.finderPid + 1
+  local restoredLeft = restore(w2, leftRecipe)
+  restore(w2, rightRecipe)
+  restoredLeft.active = 3
+  p2.show()
+  p2.restoreAll()
+  w2.drain()
+  ck("stop prevents the scanned window from being adopted", not p2.sideOfTab(restoredLeft.tabs[1].id))
+  ck("stop restores the original tab without creating windows", restoredLeft.active == 3 and #w2.windows == 2)
+end
+
+section("a hidden restored Finder is unhidden before its tab bars are matched")
+do
+  local p2, w2, leftRecipe, rightRecipe = panelWithTabs()
+  w2.windows = {}
+  p2.onFinderTerminated(); w2.drain()
+  w2.finderPid = w2.finderPid + 1
+  local restoredLeft = restore(w2, leftRecipe)
+  restore(w2, rightRecipe)
+  w2.finderHidden = true
+  p2.show(); w2.drain()
+  ck("hidden restored panes are reused", #w2.windows == 2
+     and sortedIds(paneOf(p2, "left")) == idsOf(restoredLeft))
+end
+
+section("late restored windows arrive before the missing panes are rebuilt")
+do
+  local p2, w2, leftRecipe, rightRecipe = panelWithTabs()
+  w2.windows = {}
+  p2.onFinderTerminated(); w2.drain()
+  w2.finderPid = w2.finderPid + 1
+  p2.show()
+  ck("a missing first snapshot does not immediately open replacements", #w2.windows == 0)
+  restore(w2, leftRecipe)
+  restore(w2, rightRecipe)
+  w2.drain()
+  ck("late restoration still leaves exactly two panes", #w2.windows == 2, #w2.windows)
+end
+
+section("a partial folder match is left floating while a missing pane is rebuilt")
+do
+  local p2, w2, _, rightRecipe = panelWithTabs()
+  w2.windows = {}
+  p2.onFinderTerminated(); w2.drain()
+  w2.finderPid = w2.finderPid + 1
+  local floater = w2.newWindow({ "/Applications", "/usr" })
+  restore(w2, rightRecipe)
+  p2.show(); w2.drain()
+  ck("a subset of the saved folders does not identify a pane",
+     not p2.sideOfTab(floater.tabs[1].id))
+  ck("the genuinely missing pane is rebuilt after retrying", #w2.windows == 3
+     and #paneOf(p2, "left").tabIds == 3)
+end
+
+section("two identical single-tab restored windows remain ambiguous")
+do
+  local p2, w2, leftRecipe, rightRecipe = panelWithTabs()
+  w2.windows = {}
+  p2.onFinderTerminated(); w2.drain()
+  w2.finderPid = w2.finderPid + 1
+  restore(w2, leftRecipe)
+  local first = restore(w2, rightRecipe)
+  local second = restore(w2, rightRecipe)
+  p2.show(); w2.drain()
+  ck("neither identical candidate is adopted", not p2.sideOfTab(first.tabs[1].id)
+     and not p2.sideOfTab(second.tabs[1].id))
+  ck("ambiguous single-tab windows do not cause another window", #w2.windows == 3)
+end
+
+section("a missing snapshot entry cannot be borrowed from another real tab bar")
+do
+  local p2, w2, leftRecipe, rightRecipe = panelWithTabs()
+  w2.windows = {}
+  p2.onFinderTerminated(); w2.drain()
+  w2.finderPid = w2.finderPid + 1
+  local restoredLeft = restore(w2, leftRecipe)
+  restore(w2, rightRecipe)
+  local floater = w2.newWindow({ "/Library", "/usr" })
+  w2.snapshotOmits = { [restoredLeft.tabs[3].id] = true }
+  p2.show(); w2.drain()
+  ck("a partial snapshot cannot move someone else's background tab into a pane",
+     not p2.sideOfTab(floater.tabs[2].id) and not p2.sideOfTab(restoredLeft.tabs[1].id))
+  ck("ambiguous snapshots do not add a window", #w2.windows == 3)
+end
+
+section("stopping during restored-window retries cancels the pending recovery")
+do
+  local p2, w2, leftRecipe, rightRecipe = panelWithTabs()
+  w2.windows = {}
+  p2.onFinderTerminated(); w2.drain()
+  w2.finderPid = w2.finderPid + 1
+  p2.show()
+  local restoredLeft = restore(w2, leftRecipe)
+  restore(w2, rightRecipe)
+  p2.restoreAll()
+  w2.drain()
+  ck("a stopped spoon does not resume recovery", not p2.sideOfTab(restoredLeft.tabs[1].id))
+  ck("stopping leaves the restored windows untouched", #w2.windows == 2)
+end
+
+section("matching tab names do not substitute for matching full paths")
+do
+  local p2, w2, _, rightRecipe = panelWithTabs()
+  w2.windows = {}
+  p2.onFinderTerminated(); w2.drain()
+  w2.finderPid = w2.finderPid + 1
+  local floater = w2.newWindow({ "/somewhere/Downloads", "/Applications", "/usr" })
+  restore(w2, rightRecipe)
+  p2.show(); w2.drain()
+  ck("same folder names under different parents stay floating",
+     not p2.sideOfTab(floater.tabs[1].id))
+  ck("the missing pane keeps its original full paths", #paneOf(p2, "left").tabIds == 3
+     and paneOf(p2, "left").pathList[1] == HOME .. "/Downloads")
 end
 
 section("a finished tab restore is announced once")

@@ -24,6 +24,8 @@ local screenWatcher = nil
 local moveTimer = nil
 ---@type table|nil
 local destroyTimer = nil
+local persistTimer = nil
+local checkpointTimer = nil
 ---@type function|nil
 local prevShutdown = nil
 ---@type boolean
@@ -35,6 +37,25 @@ function M.setDeps(deps)
 end
 
 function M.setConfig(c) cfg = c end
+
+local function persistIfReady()
+  if not cfg.persist then return end
+  local session = hs.caffeinate.sessionProperties()
+  if not session or session.CGSSessionScreenIsLocked then return end
+  local live = panel.liveSides()
+  if not live.left and not live.right then return end
+  local ok, err = pcall(panel.persistNow)
+  if not ok then log.e("persistNow: " .. tostring(err)) end
+end
+
+local function queuePersistence(win)
+  if not cfg.persist or not win or not panel.sideOfTab(win:id()) then return end
+  if persistTimer then persistTimer:stop() end
+  persistTimer = hs.timer.doAfter(0.5, function()
+    persistTimer = nil
+    persistIfReady()
+  end)
+end
 
 --- Subscribe to everything.
 function M.start()
@@ -100,6 +121,11 @@ function M.start()
     pcall(panel.onWindowFocused, win)
   end)
 
+  paneFilter:subscribe(hs.window.filter.windowTitleChanged, queuePersistence)
+  if cfg.persist then
+    checkpointTimer = hs.timer.doEvery(30, persistIfReady)
+  end
+
   -- ── Finder restarts ───────────────────────────────────────────────────
   appWatcher = hs.application.watcher.new(function(_, event, app)
     if not app or app:bundleID() ~= "com.apple.finder" then return end
@@ -145,6 +171,8 @@ end
 
 --- Unsubscribe from everything and release it.
 function M.stop()
+  if persistTimer then persistTimer:stop(); persistTimer = nil end
+  if checkpointTimer then checkpointTimer:stop(); checkpointTimer = nil end
   if paneFilter then
     paneFilter:unsubscribeAll()
     paneFilter = nil
